@@ -98,12 +98,27 @@ def _get_review_base_url(headers: Dict[str, str]) -> str:
     return ""
 
 
-def _presign_s3_put(s3_key: str, content_type: str = "application/octet-stream") -> str:
+def _presign_s3_put(
+    s3_key: str,
+    content_type: str = "application/octet-stream",
+    content_length: Optional[int] = None,
+) -> str:
     if not VAULT_BUCKET:
         return ""
+    params: Dict[str, Any] = {
+        "Bucket": VAULT_BUCKET,
+        "Key": s3_key,
+        "ContentType": content_type,
+    }
+    if content_length is not None:
+        size = int(content_length)
+        if size <= 0 or size > MAX_FILE_BYTES:
+            raise ValueError(f"Upload content_length must be between 1 and {MAX_FILE_BYTES} bytes")
+        # Signing ContentLength forces S3 to reject uploads whose body length does not match.
+        params["ContentLength"] = size
     return aws_client("s3").generate_presigned_url(
         "put_object",
-        Params={"Bucket": VAULT_BUCKET, "Key": s3_key, "ContentType": content_type},
+        Params=params,
         ExpiresIn=120,
     )
 
@@ -277,7 +292,7 @@ def _handle_create_drop(event: Dict[str, Any], headers: Dict[str, str]) -> Dict[
             return _response(400, {"error": "INVALID_FILE_SIZE", "message": f"Encrypted file must be 1 byte to {MAX_FILE_BYTES} bytes"})
         mime_type = str(data.get("mime_type") or "application/octet-stream")[:80]
         s3_key = f"vault/{drop_id}/{filename}.enc"
-        presigned_put_url = _presign_s3_put(s3_key, "application/octet-stream")
+        presigned_put_url = _presign_s3_put(s3_key, "application/octet-stream", content_length=file_size)
     else:
         if not ciphertext_b64 or len(ciphertext_b64) > MAX_TEXT_CIPHER_B64_LEN:
             return _response(400, {"error": "INVALID_CIPHERTEXT", "message": "ciphertext_b64 is required (max 256 KB)"})

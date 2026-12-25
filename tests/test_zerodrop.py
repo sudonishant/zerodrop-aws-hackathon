@@ -704,3 +704,30 @@ process.stdout.write(out.toString('hex'));
     assert "events" not in soc
     assert drop_id not in json.dumps(soc)
     assert "actor_ip_hash" not in json.dumps(soc)
+
+
+def test_presign_s3_put_signs_exact_content_length(monkeypatch):
+    """ZD-001 regression: presigned PUT must bind exact ContentLength within MAX_FILE_BYTES."""
+    import api_handler
+
+    captured = {}
+
+    class FakeS3:
+        def generate_presigned_url(self, op, Params, ExpiresIn):
+            captured["op"] = op
+            captured["Params"] = Params
+            captured["ExpiresIn"] = ExpiresIn
+            return "https://example.invalid/signed"
+
+    monkeypatch.setattr(api_handler, "VAULT_BUCKET", "test-vault")
+    monkeypatch.setattr(api_handler, "aws_client", lambda svc: FakeS3())
+
+    url = api_handler._presign_s3_put("vault/abc/file.enc", "application/octet-stream", content_length=1024)
+    assert url == "https://example.invalid/signed"
+    assert captured["op"] == "put_object"
+    assert captured["Params"]["ContentLength"] == 1024
+
+    with pytest.raises(ValueError):
+        api_handler._presign_s3_put("vault/abc/file.enc", content_length=0)
+    with pytest.raises(ValueError):
+        api_handler._presign_s3_put("vault/abc/file.enc", content_length=api_handler.MAX_FILE_BYTES + 1)

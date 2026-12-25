@@ -80,6 +80,8 @@ Resources:
             Prefix: vault/
             Status: Enabled
             ExpirationInDays: 7
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
 
   WebBucket:
     Type: AWS::S3::Bucket
