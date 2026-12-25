@@ -348,7 +348,13 @@ class LocalRequestHandler(BaseHTTPRequestHandler):
         pass
 
     def _read_body(self) -> bytes:
-        length = int(self.headers.get("Content-Length") or 0)
+        raw_len = self.headers.get("Content-Length") or "0"
+        try:
+            length = int(raw_len)
+        except ValueError:
+            raise ValueError("Invalid Content-Length")
+        if length < 0 or length > 16 * 1024 * 1024:
+            raise ValueError("Request body exceeds 16 MiB limit")
         return self.rfile.read(length) if length > 0 else b""
 
     def _dispatch_api(self, method: str) -> None:
@@ -426,7 +432,7 @@ class ZeroDropHTTPServer(ThreadingHTTPServer):
 
 def main() -> None:
     port = int(os.environ.get("PORT", "8787"))
-    host = os.environ.get("HOST", "0.0.0.0")
+    host = os.environ.get("HOST", "127.0.0.1")
     html_path = ROOT / "web" / "index.html"
     LocalRequestHandler.html_bytes = html_path.read_bytes()
     LocalRequestHandler.backend = build_local_backend("", grace_seconds=45.0)

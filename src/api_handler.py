@@ -1260,4 +1260,6 @@ def lambda_handler(event: Dict[str, Any], context: Any = None) -> Dict[str, Any]
 
         return _response(404, {"error": "ROUTE_NOT_FOUND", "method": method, "path": path})
     except Exception as exc:
-        return _response(500, {"error": "INTERNAL_ERROR", "message": str(exc)})
+        import sys
+        print(f"ZeroDrop internal error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return _response(500, {"error": "INTERNAL_ERROR", "message": "An unexpected internal error occurred."})

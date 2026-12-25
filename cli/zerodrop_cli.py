@@ -297,6 +297,11 @@ def cmd_push(args: argparse.Namespace) -> None:
         raise SystemExit(f"Failed ({status}): {data}")
 
     suffix = "&p=1" if args.passphrase else ""
+    if args.passphrase:
+        chk_param = urllib.parse.quote(json.dumps(passphrase_check, separators=(",", ":"))) if isinstance(passphrase_check, dict) else ""
+        suffix += f"&iv={urllib.parse.quote(iv_b64, safe='')}"
+        if chk_param:
+            suffix += f"&pc={chk_param}"
     print("✅ ZeroDrop v4.0 APEX drop created (key stayed local; AES-256-GCM)")
     print(f"   Drop ID     : {data['drop_id']}")
     print(f"   Kill Token  : {data.get('kill_token', '')}")
@@ -331,17 +336,26 @@ def cmd_pull(args: argparse.Namespace) -> None:
     if st_meta != 200:
         raise SystemExit(f"Status peek failed ({st_meta}): {meta}")
 
-    if meta.get("has_passphrase"):
+    has_passphrase = (frag.get("p") or [""])[0] == "1" or bool(meta.get("has_passphrase"))
+    if has_passphrase:
         if not args.passphrase:
             raise SystemExit("Passphrase required! Pass --passphrase <secret>")
-        aes_key = derive_aes_key(raw_key, key_b64u, args.passphrase, meta["iv_b64"])
+        iv_hint = (frag.get("iv") or [""])[0] or meta.get("iv_b64") or ""
+        pc_raw = (frag.get("pc") or [""])[0]
         chk = meta.get("passphrase_check") or {}
-        try:
-            ok_bytes = aes_gcm_decrypt(base64.b64decode(chk["ct_b64"]), aes_key, base64.b64decode(chk["iv_b64"]))
-            if ok_bytes != b"ZERODROP_KEY_OK":
-                raise ValueError("mismatch")
-        except Exception:
-            raise SystemExit("❌ Wrong passphrase or bad Shamir share! Checked locally before claim — backend record remains unburned.")
+        if pc_raw and not chk:
+            try:
+                chk = json.loads(pc_raw)
+            except Exception:
+                chk = {}
+        if iv_hint and chk.get("ct_b64") and chk.get("iv_b64"):
+            aes_key = derive_aes_key(raw_key, key_b64u, args.passphrase, iv_hint)
+            try:
+                ok_bytes = aes_gcm_decrypt(base64.b64decode(chk["ct_b64"]), aes_key, base64.b64decode(chk["iv_b64"]))
+                if ok_bytes != b"ZERODROP_KEY_OK":
+                    raise ValueError("mismatch")
+            except Exception:
+                raise SystemExit("❌ Wrong passphrase or bad Shamir share! Checked locally before claim — backend record remains unburned.")
 
     status, data = http_json(
         "POST",
@@ -353,7 +367,7 @@ def cmd_pull(args: argparse.Namespace) -> None:
         raise SystemExit(f"Claim failed ({status}): {data}")
 
     iv = base64.b64decode(data["iv_b64"])
-    aes_key = derive_aes_key(raw_key, key_b64u, args.passphrase if meta.get("has_passphrase") else "", data["iv_b64"])
+    aes_key = derive_aes_key(raw_key, key_b64u, args.passphrase if has_passphrase else "", data["iv_b64"])
     ciphertext = base64.b64decode(data["ciphertext_b64"])
     plaintext = aes_gcm_decrypt(ciphertext, aes_key, iv)
     print(plaintext.decode("utf-8", errors="replace"))
